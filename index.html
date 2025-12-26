@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Bonz's Pizza - Edição Corrigida</title>
+    <style>
+        :root { --green: #00ff41; --red: #ff0000; --blue: #0080ff; }
+        body { margin: 0; overflow: hidden; background: #000; font-family: 'Courier New', monospace; touch-action: none; }
+        
+        /* TELAS */
+        #menu-inicial, #jumpscare-screen, #blackout { position: fixed; width: 100%; height: 100%; z-index: 9000; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+        #jumpscare-screen, #blackout { display: none; background: #000; }
+        #bonz-face { width: 300px; height: 300px; background: red; clip-path: polygon(50% 0%, 100% 100%, 0% 100%); animation: shake 0.1s infinite; }
+        @keyframes shake { 0%{transform:scale(1.1)} 50%{transform:scale(1.3)} 100%{transform:scale(1.1)} }
+
+        /* HUD */
+        #hud { position: fixed; top: 10px; left: 10px; z-index: 100; color: white; background: rgba(0,0,0,0.5); padding: 10px; display: none; }
+        .bar { width: 100px; height: 10px; border: 1px solid white; margin-top: 5px; }
+        #power-fill { width: 100%; height: 100%; background: var(--green); }
+
+        /* TABLET */
+        #tablet-interface { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: #111; z-index: 2000; display: none; flex-direction: column; align-items: center; border: 10px solid #333; }
+        .cam-feed { width: 80%; height: 60%; background: #222; border: 2px solid var(--green); margin-top: 20px; display: flex; align-items: center; justify-content: center; color: var(--green); font-size: 2rem; }
+        .map { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; margin-top: 20px; }
+        .cam-btn { background: #000; color: var(--green); border: 1px solid var(--green); padding: 10px; }
+
+        /* CONTROLES */
+        .controls { position: fixed; bottom: 20px; width: 100%; display: flex; justify-content: space-around; z-index: 500; }
+        .game-btn { padding: 15px; background: rgba(0,0,0,0.8); color: white; border: 2px solid #fff; font-weight: bold; }
+        
+        #aviso-teto { position: fixed; top: 20%; width: 100%; text-align: center; color: yellow; display: none; z-index: 100; }
+    </style>
+</head>
+<body>
+
+<div id="menu-inicial" style="background: #000; color: red;">
+    <h1>BONZ'S PIZZA</h1>
+    <button class="game-btn" onclick="iniciarJogo()">ENTRAR NO TURNO</button>
+</div>
+
+<div id="jumpscare-screen"><div id="bonz-face"></div></div>
+<div id="blackout"><h2 id="falas-bonz" style="color: #555;"></h2></div>
+
+<div id="hud">
+    ENERGIA: <div class="bar"><div id="power-fill"></div></div>
+    <div id="relogio">12:00 AM</div>
+</div>
+
+<div id="aviso-teto">OLHANDO PARA A VENTILAÇÃO</div>
+
+<div id="tablet-interface">
+    <div class="cam-feed" id="display-cam">CAM 01</div>
+    <div class="map" id="mapa"></div>
+    <button class="game-btn" style="margin-top: 20px;" onclick="fecharTablet()">BAIXAR MONITOR</button>
+</div>
+
+<div class="controls">
+    <button class="game-btn" onclick="togglePorta()">PORTA</button>
+    <button class="game-btn" id="btn-luz" onclick="toggleLanternaTeto()">LUZ TETO</button>
+    <button class="game-btn" onclick="abrirTablet()">TABLET</button>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+    let scene, camera, renderer, porta, ventilador, luzSala, lanternaTeto, nosey;
+    let emJogo = false, energia = 100, portaAberta = true, luzTetoLigada = false, tabletAberto = false;
+    let bonzDist = 10, noseyNoTeto = false;
+
+    function playSfx(f, t, d, v=0.05) {
+        let ctx = new (window.AudioContext || window.webkitAudioContext)();
+        let o = ctx.createOscillator(), g = ctx.createGain();
+        o.type = t; o.frequency.value = f; g.gain.value = v;
+        o.connect(g); g.connect(ctx.destination);
+        o.start(); o.stop(ctx.currentTime + d);
+    }
+
+    function iniciarJogo() {
+        document.getElementById('menu-inicial').style.display = 'none';
+        setup3D();
+        animacaoEntrada();
+    }
+
+    function setup3D() {
+        scene = new THREE.Scene();
+        camera = new THREE.PerspectiveCamera(75, window.innerWidth/window.innerHeight, 0.1, 1000);
+        renderer = new THREE.WebGLRenderer({antialias: true});
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        document.body.appendChild(renderer.domElement);
+
+        // SALA
+        const room = new THREE.Mesh(new THREE.BoxGeometry(10, 8, 10), new THREE.MeshStandardMaterial({color: 0x151515, side: THREE.BackSide}));
+        scene.add(room);
+
+        // LUZ DA SALA (Sempre ligada enquanto tiver energia)
+        luzSala = new THREE.PointLight(0xffffff, 0.8, 15);
+        luzSala.position.set(0, 3, 0);
+        scene.add(luzSala);
+
+        // PORTA (Animação)
+        porta = new THREE.Mesh(new THREE.BoxGeometry(4, 6, 0.2), new THREE.MeshStandardMaterial({color: 0x333}));
+        porta.position.set(0, 3, -4.9);
+        scene.add(porta);
+
+        // NOSEY NO TETO (Ventilação)
+        nosey = new THREE.Mesh(new THREE.SphereGeometry(0.1), new THREE.MeshBasicMaterial({color: 0xff0000}));
+        nosey.position.set(0, 3.8, -1);
+        nosey.visible = false;
+        scene.add(nosey);
+
+        // LANTERNA DO TETO
+        lanternaTeto = new THREE.SpotLight(0xffffff, 0, 5, 0.3);
+        lanternaTeto.position.set(0, 3.5, -0.5);
+        lanternaTeto.target = nosey;
+        scene.add(lanternaTeto);
+
+        camera.position.set(0, 1.6, 10);
+        render();
+    }
+
+    function animacaoEntrada() {
+        let walk = setInterval(() => {
+            camera.position.z -= 0.15;
+            if(camera.position.z <= 2) {
+                clearInterval(walk);
+                document.getElementById('hud').style.display = 'block';
+                emJogo = true;
+                gerarMapa();
+                loopIA();
+            }
+        }, 30);
+    }
+
+    // OLHAR PARA CIMA/BAIXO (CORRIGIDO)
+    let touchY = 0;
+    window.addEventListener('touchstart', e => touchY = e.touches[0].clientY);
+    window.addEventListener('touchmove', e => {
+        if(!emJogo || tabletAberto) return;
+        let diff = touchY - e.touches[0].clientY;
+        camera.rotation.x = Math.max(0, Math.min(1.2, camera.rotation.x + (diff * 0.005)));
+        document.getElementById('aviso-teto').style.display = camera.rotation.x > 0.7 ? 'block' : 'none';
+        touchY = e.touches[0].clientY;
+    });
+
+    function togglePorta() {
+        if(energia <= 0) return;
+        portaAberta = !portaAberta;
+        playSfx(100, 'square', 0.3);
+        let targetY = portaAberta ? 3 : -2;
+        let anim = setInterval(() => {
+            if(Math.abs(porta.position.y - targetY) < 0.1) clearInterval(anim);
+            porta.position.y += (targetY - porta.position.y) * 0.2;
+        }, 20);
+    }
+
+    function toggleLanternaTeto() {
+        if(energia <= 0) return;
+        luzTetoLigada = !luzTetoLigada;
+        lanternaTeto.intensity = luzTetoLigada ? 5 : 0;
+        playSfx(1000, 'sine', 0.05);
+    }
+
+    function abrirTablet() { 
+        if(energia <= 0) return;
+        tabletAberto = true; 
+        document.getElementById('tablet-interface').style.display = 'flex'; 
+        playSfx(600, 'sine', 0.1);
+    }
+    function fecharTablet() { 
+        tabletAberto = false; 
+        document.getElementById('tablet-interface').style.display = 'none'; 
+    }
+
+    function loopIA() {
+        setInterval(() => {
+            if(!emJogo) return;
+            // Energia
+            energia -= (portaAberta ? 0.05 : 0.3) + (luzTetoLigada ? 0.2 : 0);
+            document.getElementById('power-fill').style.width = energia + "%";
+            if(energia <= 0) { luzSala.intensity = 0; if(!portaAberta) togglePorta(); }
+
+            // IA Bonz
+            if(Math.random() > 0.8) {
+                bonzDist--;
+                if(bonzDist <= 0) {
+                    if(portaAberta) jumpscare();
+                    else { bonzDist = 10; playSfx(80, 'square', 0.5); }
+                }
+            }
+
+            // IA Nosey
+            if(Math.random() > 0.9 && !noseyNoTeto) {
+                noseyNoTeto = true;
+                nosey.visible = true;
+            }
+            if(noseyNoTeto && camera.rotation.x > 0.7 && luzTetoLigada) {
+                noseyNoTeto = false;
+                nosey.visible = false;
+            }
+        }, 1000);
+    }
+
+    function jumpscare() {
+        emJogo = false;
+        document.getElementById('jumpscare-screen').style.display = 'flex';
+        playSfx(50, 'sawtooth', 1.5, 0.5);
+        setTimeout(() => {
+            document.getElementById('jumpscare-screen').style.display = 'none';
+            document.getElementById('blackout').style.display = 'flex';
+            const fala = "Pensei que você era forte, Michael...";
+            document.getElementById('falas-bonz').innerText = fala;
+            let msg = new SpeechSynthesisUtterance(fala);
+            msg.lang = 'pt-BR'; msg.pitch = 0.5;
+            window.speechSynthesis.speak(msg);
+            setTimeout(() => location.reload(), 5000);
+        }, 1500);
+    }
+
+    function gerarMapa() {
+        const mapa = document.getElementById('mapa');
+        for(let i=1; i<=6; i++) {
+            let btn = document.createElement('button');
+            btn.className = 'cam-btn'; btn.innerText = 'C' + i;
+            btn.onclick = () => {
+                document.getElementById('display-cam').innerText = 'CAM 0' + i;
+                playSfx(400, 'sine', 0.05);
+            }
+            mapa.appendChild(btn);
+        }
+    }
+
+    function render() {
+        requestAnimationFrame(render);
+        renderer.render(scene, camera);
+    }
+</script>
+</body>
+</html>
